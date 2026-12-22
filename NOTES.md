@@ -17,9 +17,15 @@ Verified offline in WSL (Ubuntu, arm-none-eabi-gcc 14.2, Python 3.12):
 - `tools/mkxnu.py --emmc-root --normal-boot` -> `out/xnu-jflte.bin`
   19,460,608 bytes (payload 0x128f000), all kernelcache byte assertions pass,
   header CRC32 matches payload.
-- `tools/fw.py` logic and previously fetched files in `fw/`:
+- `tools/fw.py` fetch/decrypt verified against a fresh temp directory:
   `kernelcache.n94.macho` (18,931,712 bytes), `DeviceTree.n94ap.bin`
   (83,156 bytes), `restore_ramdisk.dmg` (20,774,912 bytes).
+- `python3 -m unittest discover -s tests` -> 5 tests OK (including synthetic
+  rootfs probe).
+- `python3 tools/fetch_rootfs.py --probe` against the real 13G36 IPSW:
+  `058-48374-036.dmg` (1475 MiB), range-fetched header + 64 blocks, decrypted
+  block 0, zlib-decompressed first chunk starts with `ER` (Apple partition map).
+  The full 1.5 GiB download/extract was not run.
 
 ## What was built (details)
 
@@ -125,6 +131,50 @@ Same A5 kernelcache (13G36) patch sites as m0xnu:
 - GPU Adreno 320 not supported; iOS 9 CoreAnimation would need CPU/software
   path or GLES shim from ios7-klte style later.
 
+### Input bring-up research (still unimplemented)
+
+- **PM8921 access:** PM8921 is on SSBI1 (`0x00500000`, PMIC arbiter; the second
+  SSBI at `0x00C00000` is PM8821). Vendor `msm_ssbi` / mainline `drivers/mfd/ssbi.c`
+  arbiter protocol: write command at base+0, poll base+4 bit 27
+  (`TRANS_DONE`, bit 26 = denied), read data in low 8 bits; read command =
+  `(1<<24) | ((addr & 0x7fff)<<8)`; write command = `((addr & 0x7fff)<<8) | val`.
+  PM8921 IRQ base `0x1BB`: block select `0x1C0`, status `0x1C1`, real-time
+  status `0x1C3`. PMIC GPIO config registers start at `0x150 + (gpio-1)`;
+  read input state via block select + RT status (`0x1C3`).
+- **Keys (polled, active-low, pulled up):** Home = PM8921 GPIO30 -> IRQ block
+  27 bit 5 (`(30-1)/8=3`, bit 5); Vol+ = GPIO35 -> block 28 bit 2;
+  Vol- = GPIO37 -> block 28 bit 4. Power = PM8921 PWRKEY_PRESS block 6 bit 3.
+  IRQ block formula: block `24 + (gpio-1)/8`, bit `(gpio-1)%8`.
+  `board-8064-pmic.c` also has GPIO35/38 as inputs; mainline jflte DTS says
+  30/35/37 (and vendor `board-jf_eur.c` uses 35/37 for volume, 30 for home).
+- **Touch (S4 Synaptics S5000B / RMI4):** GSBI3 QUP I2C master at
+  `0x16280000` (GSBI3 base `0x16200000`, TLMM GPIO8 SDA / GPIO9 SCL, IRQ
+  GPIO57 or 67 depending board rev), 384 kHz, 24 MHz source clock; I2C 7-bit
+  address `0x20`. Vendor `drivers/i2c/busses/i2c-qup.c` (v1.1.1) and
+  `drivers/input/touchscreen/synaptics_i2c_rmi.c` give the register protocol.
+  RMI4 PDT starts at `0xE9`, entries 6 bytes descending to `0x0A`, pages 0..9:
+  `{query, cmd, ctrl, data, intr_count, fn_number}`. Find F01 and F12;
+  F12 query+5 bytes give control presence bits, query+8 byte 0 gives
+  `data0_is_present`, ctrl8 gives max X/Y (1079/1919), ctrl23 byte 1 gives max
+  reported objects, write ctrl+ctrl28 offset `0x1F` (type + X/Y LSB/MSB) and
+  set F01 ctrl bit `0x80`; finger records are 5 bytes each
+  `{type/status, x_lsb, x_msb, y_lsb, y_msb}` when W/Z bits are off.
+  Touch power rails are PM8921 LDO17 (3.3 V) + LDO22 (1.8 V); touch is on
+  GSBI3, not GSBI1/GSBI7. Panel max X/Y from vendor board-s5000-tsp.c is
+  1079 x 1919.
+- **iOS 9 HID bridge:** m0xnu's working design is a userspace `ExyTouchd`
+  daemon that polls a kernel mailbox through a fake `IOAcceleratorES`
+  user-client external method and calls `IOHIDEventSystemClientDispatchEvent`
+  (plus `IOHIDUserDevice`/keyboard consumer usages 0x40 Home, 0x30 Power,
+  0xE9 Vol+, 0xEA Vol-). A5 SGX vtable patch addresses are identical in our
+  13G36 kernelcache (`sgx_vt 0x80e012b8`, `uc_vt 0x80e01cc4`; slots 90/91/146
+  and 90/91/208, originals confirmed matching). The daemon is ad-hoc signed
+  (`tools/codesign.py` from m0xnu) with HID entitlements and its 20-byte CDHash
+  passed to `mkxnu.py --trust-cache`; installed at `/usr/libexec/ExyTouchd`.
+  No iOS armv7 linker is installed in the current WSL image (need clang/lld or
+  m0xnu's cctools `arm-apple-darwin11-ld`), and the rootfs image is not yet
+  prepared for installing it.
+
 ## What to try next on a real S4
 
 1. In TWRP, back up BOOT, recovery, EFS, PIT, bootloaders; confirm partition
@@ -164,6 +214,11 @@ Same A5 kernelcache (13G36) patch sites as m0xnu:
   could overlap firmware/ION/XPU carveouts or exceed actual RAM end.
 - `mkxnu.py` emits `payload_crc32`; loader verifies. If patching, keep header
   layout in sync with loader.c and README/NOTES.
+- Touch/key code is unverified hardware behavior: PM8921 SSBI timing, GSBI3
+  QUP clock/pinmux state left by LK, touch LDO state, and whether iOS 9's
+  backboardd accepts injected HID events all need real-device logs.
+- Full rootfs preparation (`dmg2img` -> raw disk -> `extract_hfs.py` -> HFS
+  root/var images) is still manual; probe only proves key/decryption.
 
 ## Credits / references
 

@@ -7,6 +7,7 @@ image containing an Apple partition map; extract the HFS volume with
 dmg2img + tools/extract_hfs.py.
 
 Usage: python3 tools/fetch_rootfs.py [outdir]   (default: fw/)
+       python3 tools/fetch_rootfs.py --probe   (fetch range: verify key/header)
 """
 import io
 import os
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
+import zlib
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 import hashlib
 import hmac
@@ -52,16 +54,49 @@ class HttpFile(io.RawIOBase):
         return len(data)
 
 
+def parse_header(hdr):
+    assert len(hdr) >= 0x48 and hdr[:8] == b"encrcdsa", "not an encrcdsa image"
+    blocksize = struct.unpack(">I", hdr[0x34:0x38])[0]
+    datasize = struct.unpack(">Q", hdr[0x38:0x40])[0]
+    dataoff = struct.unpack(">Q", hdr[0x40:0x48])[0]
+    assert blocksize and datasize and dataoff >= 0x48, "bad encrcdsa header"
+    return blocksize, datasize, dataoff
+
+
+def decrypt_block(block, hexkey, index):
+    key = bytes.fromhex(hexkey)
+    assert len(key) == 36
+    aes_key, hmac_key = key[:16], key[16:]
+    iv = hmac.new(hmac_key, struct.pack(">I", index), hashlib.sha1).digest()[:16]
+    dec = Cipher(algorithms.AES(aes_key), modes.CBC(iv)).decryptor()
+    return dec.update(block) + dec.finalize()
+
+
+def probe_stream(stream, hexkey, blocks=64):
+    """Decrypt a few blocks and decompress the first zlib chunk (no full download).
+
+    Rootfs DMGs store zlib-compressed UDIF chunks; the first chunk decompresses
+    to an Apple partition map starting with 'ER'.
+    """
+    blocksize, datasize, dataoff = parse_header(stream.read(0x48))
+    skip = dataoff - 0x48
+    while skip:
+        chunk = stream.read(min(skip, 1 << 20))
+        if not chunk:
+            raise EOFError("truncated encrcdsa image before data")
+        skip -= len(chunk)
+    raw = stream.read(min(blocksize * blocks, datasize))
+    plain = b"".join(decrypt_block(raw[i:i + blocksize], hexkey, i // blocksize)
+                     for i in range(0, len(raw) - blocksize + 1, blocksize))
+    return zlib.decompressobj().decompress(plain)
+
+
 def decrypt(src, dst, hexkey):
     key = bytes.fromhex(hexkey)
     assert len(key) == 36
     aes_key, hmac_key = key[:16], key[16:]
     fin = open(src, "rb")
-    hdr = fin.read(0x48)
-    assert hdr[:8] == b"encrcdsa", "not an encrcdsa image"
-    blocksize = struct.unpack(">I", hdr[0x34:0x38])[0]
-    datasize = struct.unpack(">Q", hdr[0x38:0x40])[0]
-    dataoff = struct.unpack(">Q", hdr[0x40:0x48])[0]
+    blocksize, datasize, dataoff = parse_header(fin.read(0x48))
     base = hmac.new(hmac_key, digestmod=hashlib.sha1)
     fin.seek(dataoff)
     with open(dst, "wb") as out:
@@ -83,14 +118,23 @@ def decrypt(src, dst, hexkey):
 
 
 def main():
-    outdir = sys.argv[1] if len(sys.argv) > 1 else "fw"
+    probe = "--probe" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--probe"]
+    outdir = args[0] if args else "fw"
     os.makedirs(outdir, exist_ok=True)
     out = os.path.join(outdir, "rootfs.dmg")
-    if os.path.exists(out):
+    if os.path.exists(out) and not probe:
         print("skip", out)
         return
     z = zipfile.ZipFile(io.BufferedReader(HttpFile(IPSW), buffer_size=1 << 20))
-    print("fetch", ROOTFS_MEMBER, f"({z.getinfo(ROOTFS_MEMBER).file_size >> 20} MiB)")
+    info = z.getinfo(ROOTFS_MEMBER)
+    print("fetch", ROOTFS_MEMBER, f"({info.file_size >> 20} MiB)")
+    if probe:
+        with z.open(ROOTFS_MEMBER) as stream:
+            first = probe_stream(stream, ROOTFS_KEY)
+        print("first decompressed chunk:", first[:32].hex(), repr(first[:16]))
+        assert first.startswith(b"ER"), "no Apple partition map after decrypt/decompress"
+        return
     with tempfile.TemporaryDirectory() as d:
         enc = os.path.join(d, "rootfs.enc.dmg")
         with z.open(ROOTFS_MEMBER) as src, open(enc, "wb") as dst:

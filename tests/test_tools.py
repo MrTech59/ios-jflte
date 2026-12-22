@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import fetch_rootfs
 import fw
 import mkboot
 import mkxnu
@@ -39,6 +40,29 @@ class ToolTests(unittest.TestCase):
             open(src, "wb").write(bytes(hdr) + cipher)
             vfdecrypt.decrypt(src, dst, key.hex())
             self.assertEqual(open(dst, "rb").read(), plain)
+
+    def test_fetch_rootfs_probe_stream(self):
+        import io
+        import zlib
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        key = bytes(range(36))
+        aes, hmac_key = key[:16], key[16:]
+        plain = b"ER" + b"\0" * 510
+        compressed = zlib.compress(plain)
+        compressed += b"\0" * ((-len(compressed)) % 512)
+        cipher = bytearray()
+        for i in range(0, len(compressed), 512):
+            iv = __import__("hmac").new(hmac_key, (i // 512).to_bytes(4, "big"),
+                                        hashlib.sha1).digest()[:16]
+            enc = Cipher(algorithms.AES(aes), modes.CBC(iv)).encryptor()
+            cipher += enc.update(compressed[i:i + 512]) + enc.finalize()
+        hdr = bytearray(0x48)
+        hdr[:8] = b"encrcdsa"
+        struct.pack_into(">I", hdr, 0x34, 512)
+        struct.pack_into(">Q", hdr, 0x38, len(cipher))
+        struct.pack_into(">Q", hdr, 0x40, len(hdr))
+        self.assertEqual(fetch_rootfs.probe_stream(io.BytesIO(bytes(hdr) + cipher), key.hex()),
+                         plain)
 
     def test_mkboot_repacks_kernel(self):
         page = 2048

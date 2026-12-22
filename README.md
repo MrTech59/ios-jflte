@@ -35,7 +35,10 @@ Qualcomm APQ8064 Snapdragon 600). This is the last 32-bit iOS generation; iOS
 - PM8921 PMIC (eMMC rails are assumed left enabled by LK, as on S4 Mini ports),
   PM8921 RTC and GPIO keys are not driven.
 - Root image preparation (`dmg2img` + `extract_hfs.py`, HFS `/private/var`
-  image) is documented but not automated/verified end-to-end.
+  image) is documented but not automated/verified end-to-end. The remote range
+  probe (`python3 tools/fetch_rootfs.py --probe`) is verified: it decrypts and
+  decompresses the first zlib chunk of the real 13G36 root DMG to an Apple
+  partition map; the full ~1.5 GiB fetch/extract has not been run.
 
 ## Repository layout
 
