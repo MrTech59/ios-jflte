@@ -1,0 +1,148 @@
+# Galaxy S4 (GT-I9505 / jfltexx) iOS 9.3.5 bring-up guide
+
+> **Experimental, NOT hardware-tested.** The project builds offline but no
+> GT-I9505 has booted this tree yet. Flashing BOOT/CACHE/SYSTEM/USERDATA is
+> destructive. Back up BOOT, recovery, EFS, PIT, bootloaders (`mmcblk0boot0/1`)
+> and any data you care about from TWRP first; confirm every destructive step
+> yourself. Keep TWRP available as the recovery escape hatch.
+
+## Target facts
+
+- Samsung Galaxy S4 GT-I9505 (`jfltexx`), Qualcomm APQ8064 (Krait 300, ARMv7-A,
+  4 cores, 2 GB RAM), 1080x1920 AMOLED, 16/32 GB eMMC.
+- iOS 9.3.5 (13G36), iPhone4S (`iPhone4,1`, n94ap, A5) kernelcache and rootfs.
+  iOS 10+ is ARM64-only and cannot run on Krait.
+- Boot path: stock Samsung BOOT (`ANDROID!` header + QCDT/DTB) -> our loader
+  (`firmware/loader`) -> GPT `cache` payload (`JFXNULDR`) -> XNU.
+
+## Prerequisites
+
+- Linux or WSL with: `arm-none-eabi-gcc`/binutils, Python 3, `cryptography`,
+  `dmg2img` (or `7z`), `hfsprogs` (`mkfs.hfsplus`, `fsck.hfsplus`), optional
+  `adb`/TWRP and Odin/heimdall.
+- An unlocked GT-I9505 backup:
+  - stock BOOT image (`boot.img`, e.g. `dd if=/dev/block/mmcblk0p5` from TWRP;
+    check your device's by-name path) — needed for the header and QCDT/DTB.
+  - TWRP installed in RECOVERY (or a way to flash BOOT/CACHE from download mode).
+  - A copy of the iPhone4S iOS 9.3.5 (13G36) IPSW from Apple.
+
+## 1. Fetch firmware pieces
+
+```bash
+python3 tools/fw.py fw
+# -> fw/kernelcache.n94.macho, fw/DeviceTree.n94ap.bin, fw/restore_ramdisk.dmg
+```
+
+Root filesystem DMG (large download; optional for kernel-only bring-up):
+
+```bash
+python3 tools/fetch_rootfs.py fw        # -> fw/rootfs.dmg (encrypted-Image4 decrypted UDIF)
+# Convert UDIF to raw disk image (Apple partition map inside):
+dmg2img fw/rootfs.dmg fw/rootfs-raw.img
+python3 tools/extract_hfs.py fw/rootfs-raw.img fw/rootfs.hfs
+# fw/rootfs.hfs is the bare HFS/HFSX volume (expected <= 2 GiB for iOS 9.3.5).
+```
+
+If `dmg2img` is unavailable, decrypt with `tools/vfdecrypt.py` and use `7z`/`hfsutils`
+as appropriate. Verify the extracted HFS volume mounts read-only and fits in the
+first 0x7ffff000 bytes of the SYSTEM partition.
+
+## 2. Build the loader and XNU payload
+
+```bash
+bash firmware/loader/build.sh
+python3 tools/mkxnu.py --emmc-root --normal-boot -o out/xnu-jflte.bin
+```
+
+- `loader.bin` is linked at 0x80208000 and must stay below the stock kernel
+  partition size (currently ~4.8 KiB).
+- `out/xnu-jflte.bin` is a 512-byte `JFXNULDR` header + flattened patched XNU
+  (~19.5 MB). `mkxnu.py` fails loudly if the kernelcache bytes don't match the
+  expected 13G36 A5 addresses.
+- Default RAM window is 0x90000000..0xB0000000 (512 MiB). If your device's memory
+  map/carveouts require another window, pass `--phys`/`--mem` (and adjust the
+  loader/FB assumptions in `NOTES.md`).
+
+## 3. Build the Samsung boot.img
+
+```bash
+python3 tools/mkboot.py backup/boot.img firmware/loader/out/loader.bin out/boot-jflte.img
+```
+
+This preserves the stock header, ramdisk, QCDT/DTB and trailing bytes (e.g.
+SEANDROIDENFORCE), replaces only the kernel field with the loader and recomputes
+the header SHA-1 id. It refuses if the stock `kernel_addr` is not 0x80208000; if
+your boot.img differs, update `firmware/loader/loader.ld` and `LOADER_LINK_VA` in
+`tools/mkboot.py` accordingly.
+
+## 4. Prepare storage partitions (destructive)
+
+The iOS root goes into GPT `system` (read-only md0) and `/private/var` into the
+start of GPT `userdata` (rw md1, capped to 0x7ffff000 bytes). This erases
+Android system/data (and cache for the payload).
+
+From TWRP (or an equivalent root shell), verify partition paths/by-name/LBAs:
+
+```bash
+ls -l /dev/block/platform/*/by-name/cache /dev/block/platform/*/by-name/system /dev/block/platform/*/by-name/userdata
+cat /proc/partitions
+```
+
+Write the payload to `cache` (e.g. `/dev/block/platform/msm_sdcc.1/by-name/cache`):
+
+```bash
+adb push out/xnu-jflte.bin /tmp/xnu-jflte.bin
+adb shell "dd if=/tmp/xnu-jflte.bin of=/dev/block/platform/msm_sdcc.1/by-name/cache bs=4096 conv=fsync; sync"
+```
+
+Write the rootfs HFS image to the start of `system` (must fit in
+0x7ffff000 bytes; raw `dd`):
+
+```bash
+adb push fw/rootfs.hfs /tmp/rootfs.hfs
+adb shell "dd if=/tmp/rootfs.hfs of=/dev/block/platform/msm_sdcc.1/by-name/system bs=4096 conv=fsync; sync"
+```
+
+For normal boot (`rootdev=md0`), `/private/var` is expected on `/dev/md1` (first
+0x7ffff000 bytes of `userdata`). Create and populate an HFS+ volume (e.g.
+`mkfs.hfsplus -v iOSVar var.img` sized 2 GiB, then mount and add directories such
+as `mobile`, `root`, `tmp`, `keybags`, `db`, `containers`, with iOS-compatible
+ownership/permissions) and write it to the start of `userdata`. This step is not
+automated/tested in this tree; without it use `rd=md0` (restore-mode boot) for
+kernel/launchd bring-up. Do not write outside the first 0x7ffff000 bytes of
+`userdata`.
+
+## 5. Flash BOOT and boot
+
+From TWRP:
+
+```bash
+adb push out/boot-jflte.img /tmp/boot-jflte.img
+adb shell "dd if=/tmp/boot-jflte.img of=/dev/block/platform/msm_sdcc.1/by-name/boot bs=4096 conv=fsync; sync"
+adb reboot
+```
+
+Expected on screen if everything works: loader runs (unchanged Samsung logo
+until XNU's MDP4 console initializes), then `JFLTE: APQ8064 shim, GPT0 timer,
+SDCC1 root`, the loader log (SDCC version/clk/pwr, cache/system/userdata LBAs),
+and `Darwin Kernel Version ...` kernel messages. If it fails, the loader sets
+restart reason recovery and bites the watchdog; LK should reboot into TWRP if
+that mechanism works on your bootloader.
+
+## Recovery / log notes
+
+- Current logs go to the MDP4 framebuffer console and the RAM log ring (`jf_log`,
+  address printed by `mkxnu.py`). There is no persistent disk log yet; if the
+  panel stays on the Samsung logo, inspect hardware by adding early progress
+  codes to the loader/mailbox or by implementing a persistent eMMC log target
+  (a good next step).
+- Bootloader/stock recovery/TWRP partitions are not touched by our loader.
+- Restart reason 0x77665502 currently means "recovery"; normal iOS reboot from
+  `PEHaltRestart` will therefore go to TWRP/stock recovery for bring-up.
+
+## Hardware references and assumptions
+
+See `NOTES.md` for the full list. Highlights: QGIC2 at 0x02000000/0x02002000,
+GPT/DGT timer at 0x0200a000 + TMR0 0x0208a000, watchdog TMR0+0x38, SDCC1 eMMC
+at 0x12400000, MDP4 at 0x05100000, panel left initialized by LK. PM8921 rails,
+RTC, touch, keys, audio, Wi-Fi, cellular and GPU are not implemented yet.

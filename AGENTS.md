@@ -1,16 +1,23 @@
-# Working on ios-sweet
+# Working on ios-jflte
 
-- Read `NOTES.md` before starting; it contains the project goal, hardware facts,
-  current blocker, local artifact locations and the next concrete action.
-- The user switches agents frequently. Update the active handoff in `NOTES.md`
-  after each milestone and before stopping. Record commits, CI run IDs, exact
-  build/boot results and unfinished work. Distinguish observations from guesses.
-- Commit completed changes. Use `gh` for GitHub Actions kernel builds and logs.
-  Local single-file cross-compiles are useful before spending a CI run.
-- Device bring-up uses temporary `fastboot boot` images. Preserve the Android
-  installation and partition backups. The user approved (2026-10-15) using
-  internal UFS for iOS and said Android may be deleted: the iOS root goes
-  into the existing `userdata` partition (no GPT changes). Keep bootloaders,
-  recovery, modem, persist and the backups intact, and confirm each
-  destructive step with the user before running it.
-- Keep device dumps, serial numbers and downloaded Apple artifacts out of git.
+- Target: Samsung Galaxy S4 GT-I9505 (`jfltexx`, APQ8064, 2 GB RAM, 1080x1920
+  AMOLED, 16/32 GB eMMC), iPhone4S iOS 9.3.5 (13G36) XNU kernelcache/userland.
+- Read `NOTES.md` before starting: it records what is built, what is assumed vs
+  measured, and the next concrete actions. Update the handoff after milestones.
+- No Apple/Samsung binaries in git. Keep `fw/`, `out/`, boot/root images,
+  device logs, serials, backups and `*.img` ignored.
+- Build offline checks:
+  - `bash firmware/loader/build.sh`
+  - `python3 tools/mkxnu.py --emmc-root --normal-boot`
+  - `python3 -m unittest discover -s tests` (if present)
+- Hardware paths in this tree are **not yet verified on an S4**; never claim a
+  boot/display/touch result without a fresh device log/screenshot.
+- Flashing BOOT/CACHE/SYSTEM/USERDATA is destructive. Confirm with the user
+  before any destructive device action; back up BOOT, recovery, EFS, PIT and
+  bootloaders first. The loader itself writes recovery restart reason
+  `0x77665502` on failure; keep TWRP/stock recovery available.
+- A5 kernelcache patch addresses are for `kernelcache.n94.macho` (13G36) only.
+  Keep `tools/mkxnu.py` byte assertions in place; they catch wrong firmware.
+- Use the project conventions: bare-metal code is freestanding, no libc, no
+  VLAs/allocations in the loader; shim `.text` must fit `0x800c5110..0x800c6000`,
+  larger drivers go in `.drv` (`0x81100a48..0x81124ef8`).
