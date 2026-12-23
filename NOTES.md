@@ -6,13 +6,13 @@ Boot the stock iPhone4S (iPhone4,1 / n94ap) iOS 9.3.5 (13G36) ARMv7 XNU
 kernelcache on the Samsung Galaxy S4 GT-I9505 (APQ8064, Snapdragon 600), using
 iOS 9.3.5 because it is the last 32-bit iOS and needs an ARMv7 A5 kernel.
 
-**Status as of 2026-12-22:** offline build complete, **no hardware run yet**.
+**Status as of 2026-12-23:** offline build complete, **no hardware run yet**.
 Do not describe anything below as working on a phone until a device log/screen
 proves it.
 
 Verified offline in WSL (Ubuntu, arm-none-eabi-gcc 14.2, Python 3.12):
 
-- `firmware/loader/build.sh` -> `out/loader.bin` 4,824 bytes, linked at
+- `firmware/loader/build.sh` -> `out/loader.bin` 4,780 bytes, linked at
   0x80208000; static asserts and zero-padding checks pass.
 - `tools/mkxnu.py --emmc-root --normal-boot` -> `out/xnu-jflte.bin`
   19,460,608 bytes (payload 0x128f000), all kernelcache byte assertions pass,
@@ -20,8 +20,8 @@ Verified offline in WSL (Ubuntu, arm-none-eabi-gcc 14.2, Python 3.12):
 - `tools/fw.py` fetch/decrypt verified against a fresh temp directory:
   `kernelcache.n94.macho` (18,931,712 bytes), `DeviceTree.n94ap.bin`
   (83,156 bytes), `restore_ramdisk.dmg` (20,774,912 bytes).
-- `python3 -m unittest discover -s tests` -> 5 tests OK (including synthetic
-  rootfs probe).
+- `python3 -m unittest discover -s tests` -> 17 tests OK (5 existing +
+  12 input protocol tests).
 - `python3 tools/fetch_rootfs.py --probe` against the real 13G36 IPSW:
   `058-48374-036.dmg` (1475 MiB), range-fetched header + 64 blocks, decrypted
   block 0, zlib-decompressed first chunk starts with `ER` (Apple partition map).
@@ -131,7 +131,7 @@ Same A5 kernelcache (13G36) patch sites as m0xnu:
 - GPU Adreno 320 not supported; iOS 9 CoreAnimation would need CPU/software
   path or GLES shim from ios7-klte style later.
 
-### Input bring-up research (still unimplemented)
+### Input bring-up research (implemented in tools/xnushim/input.c, NOT hardware-tested)
 
 - **PM8921 access:** PM8921 is on SSBI1 (`0x00500000`, PMIC arbiter; the second
   SSBI at `0x00C00000` is PM8821). Vendor `msm_ssbi` / mainline `drivers/mfd/ssbi.c`
@@ -195,6 +195,23 @@ Same A5 kernelcache (13G36) patch sites as m0xnu:
 5. Once launchd runs: mount root/var; prepare Apple IOSurface/IOMobileFramebuffer
    bridge (port m0xnu disp/AKS hooks into disp.c) and CPU/GLES rendering path;
    then touch/keys/PMIC.
+
+### Input driver implemented (tools/xnushim/input.c)
+
+- `jf_input_init()` maps PM8921 SSBI1 (PA 0x00500000) and GSBI3 QUP (PA 0x16280000)
+  once; no libc, no allocations, no VLAs.
+- `jf_input_poll()` reads keys (PM8921 SSBI RT status, active-low) + touch
+  (GSBI3 polled I2C, RMI4 PDT scan 0xE9..0x0A pages 0..9, F01/F12, 5-byte
+  finger records), updates the exported mailbox `jf_input_mailbox`
+  (`magic "JFIN"`, `seq`, `ticks`, `keys` bit0 Home/bit1 Vol+/bit2 Vol-/bit3
+  Power, `n_touch`, `touch[JF_INPUT_MAX_TOUCH]` {valid,status,x,y,ts}) and logs
+  changes to the RAM/MDP4 console.
+- Call `jf_input_poll()` from a kernel context at a fixed interval. Userspace
+  HID bridge (ExyTouchd) reads the mailbox via an external method; not ported
+  here (no iOS armv7 linker/codesign in WSL).
+- NOT hardware-tested: PM8921 SSBI timing, GSBI3 QUP clock/pinmux left by LK,
+  touch LDO state (LDO17/LDO22 not enabled; unverified), backboardd HID
+  injection. No PMIC LDO writes (conservative).
 
 ## Open risks / unverified assumptions
 

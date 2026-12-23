@@ -23,12 +23,16 @@ Qualcomm APQ8064 Snapdragon 600). This is the last 32-bit iOS generation; iOS
 | Console | RAM log ring + MDP4 RGB1/overlayproc0 scanout of a 1080x1920 RGBX framebuffer (bootloader panel/DSI left intact) | Implemented; untested |
 | Storage | SDCC1 (0x12400000) polled PIO; md0 read-only GPT `system`, md1 read/write bounded to start of GPT `userdata` for `/private/var` | Implemented; untested |
 | RTC | Monotonic synthetic epoch around the DGT timebase (PM8921 RTC not driven yet) | Implemented |
+| Input | PM8921 SSBI keys (Home/Vol+/Vol-/Power) + GSBI3 QUP I2C / Synaptics RMI4 touch polled driver + `jf_input_mailbox` for the userspace HID bridge (ExyTouchd) | Implemented; untested |
 
 ## Not implemented yet
 
 - No hardware verification at all (no S4 in this session); treat every hardware
   path as a best-effort draft until a boot log/screen confirms it.
-- No touchscreen, hardware keys, battery, audio, Wi-Fi/Bluetooth, cellular, GPU.
+- No touchscreen interrupt driver, no PMIC LDO enable for touch rails,
+  battery, audio, Wi-Fi/Bluetooth, cellular, GPU. Keys/touch polling is
+  implemented but UNVERIFIED on device; whether iOS 9 backboardd accepts
+  injected HID events is unknown.
 - No Apple IOSurface/IOMobileFramebuffer bridge: SpringBoard/backboardd will
   stop at the missing display service even once the kernel mounts root. The MDP4
   console is text-only and intended for bring-up logs.

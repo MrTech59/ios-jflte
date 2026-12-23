@@ -33,19 +33,53 @@ python3 tools/fw.py fw
 # -> fw/kernelcache.n94.macho, fw/DeviceTree.n94ap.bin, fw/restore_ramdisk.dmg
 ```
 
+Prerequisites (install in your Linux/WSL environment): `dmg2img` (or `7z`),
+`hfsprogs` (`mkfs.hfsplus`, `fsck.hfsplus`), `arm-none-eabi-gcc`/binutils,
+Python 3 + `cryptography`.
+
 Root filesystem DMG (large download; optional for kernel-only bring-up):
 
 ```bash
-python3 tools/fetch_rootfs.py fw        # -> fw/rootfs.dmg (encrypted-Image4 decrypted UDIF)
-# Convert UDIF to raw disk image (Apple partition map inside):
+# Fetch + decrypt the full ~1.5 GiB rootfs DMG (network; only run once).
+python3 tools/fetch_rootfs.py fw        # -> fw/rootfs.dmg (decrypted UDIF)
+# Convert UDIF to a raw disk image containing the Apple partition map.
 dmg2img fw/rootfs.dmg fw/rootfs-raw.img
+# Inspect the partition map (look for Apple_HFS / Apple_HFSX entries).
 python3 tools/extract_hfs.py fw/rootfs-raw.img fw/rootfs.hfs
 # fw/rootfs.hfs is the bare HFS/HFSX volume (expected <= 2 GiB for iOS 9.3.5).
+# Do not commit fw/rootfs.dmg, fw/rootfs-raw.img or fw/rootfs.hfs (.gitignored).
 ```
 
 If `dmg2img` is unavailable, decrypt with `tools/vfdecrypt.py` and use `7z`/`hfsutils`
 as appropriate. Verify the extracted HFS volume mounts read-only and fits in the
 first 0x7ffff000 bytes of the SYSTEM partition.
+
+## Input: PM8921 keys + GSBI3/RMI4 touch (implemented, NOT hardware-tested)
+
+`tools/xnushim/input.c` polls hardware keys and the Synaptics S5000B/RMI4
+touchscreen and publishes a fixed mailbox the userspace HID bridge (ExyTouchd)
+reads through an external method:
+
+- Keys (PM8921 SSBI1 arbiter at PA 0x00500000, active-low): Home GPIO30 block
+  27 bit 5, Vol+ GPIO35 block 28 bit 2, Vol- GPIO37 block 28 bit 4, Power
+  block 6 bit 3. Bit = 1 means pressed.
+- Touch: GSBI3 QUP I2C at PA 0x16280000, RMI4 7-bit addr 0x20; PDT scan from
+  0xE9 down to 0x0A across pages 0..9 finds F01/F12; 5-byte finger records
+  {status, x_lsb, x_msb, y_lsb, y_msb} clamped to panel max 1079x1919.
+
+Exported shim symbol: `jf_input_mailbox` (`struct jf_input_mailbox`):
+`magic`, `seq`, `ticks`, `keys` (bit0 Home, bit1 Vol+, bit2 Vol-, bit3 Power),
+`n_touch`, `touch[JF_INPUT_MAX_TOUCH]` {valid, status, x, y, ts}.
+
+The mailbox is polled from a kernel context; there is **no interrupt driver**
+and **no PMIC LDO enable** for the touch rails (LDO17 3.3 V / LDO22 1.8 V)
+because that state is unverified on jflte — LK may already have them on.
+iOS 9 backboardd accepting injected HID events is also unverified.
+
+No Apple iOS armv7 linker/codesign toolchain is installed in the build
+environment; the ExyTouchd userspace daemon (ad-hoc signed with HID
+entitlements, CDHash passed to `mkxnu.py --trust-cache`, installed at
+`/usr/libexec/ExyTouchd`) remains a manual porting step.
 
 ## 2. Build the loader and XNU payload
 
@@ -144,5 +178,6 @@ that mechanism works on your bootloader.
 
 See `NOTES.md` for the full list. Highlights: QGIC2 at 0x02000000/0x02002000,
 GPT/DGT timer at 0x0200a000 + TMR0 0x0208a000, watchdog TMR0+0x38, SDCC1 eMMC
-at 0x12400000, MDP4 at 0x05100000, panel left initialized by LK. PM8921 rails,
-RTC, touch, keys, audio, Wi-Fi, cellular and GPU are not implemented yet.
+at 0x12400000, MDP4 at 0x05100000, panel left initialized by LK. PM8921 SSBI
+keys + GSBI3/RMI4 touch are implemented in `tools/xnushim/input.c` but NOT
+hardware-tested; PM8921 RTC, audio, Wi-Fi, cellular and GPU are not implemented.
