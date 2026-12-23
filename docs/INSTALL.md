@@ -63,6 +63,100 @@ The script scans common Samsung BOOT by-name paths, pulls the raw block device
 via `adb shell dd`, and sanity-checks the `ANDROID!` magic. It only reads; it
 does not flash or erase anything.
 
+## Reverting to stock Samsung firmware (if you are on a custom ROM)
+
+The boot chain assumes stock Samsung firmware with an unlocked bootloader.
+Samsung LK loads our loader from the stock BOOT image, and `pull_boot.sh` /
+`mkboot.py` depend on the stock GPT layout and by-name block-device names.
+If you are on a custom ROM, revert to stock first.
+
+### Firmware package
+
+Download the stock firmware `.zip` or `.tar.md5` for your exact model
+(**GT-I9505**, not GT-I9500) and region/CSC from a Samsung firmware mirror
+(SamMobile, SamFrew, XDA Developers). Extract it. You should see files named
+like:
+
+```
+AP_I9505XXUHQK1.tar.md5   (or just AP)
+CP_I9505XXUHQK1.tar.md5   (modem)
+CSC_I9505XEUHQK1.tar.md5  (region/CSC)
+HOME_CSC_I9505XEUHQK1.tar.md5  (optional, keeps userdata)
+BOOT_I9505XXUHQK1.tar.md5   (if BOOT is separate)
+```
+
+File names vary by region and Android version; match your model exactly.
+
+### Odin (Windows)
+
+1. Power off the phone. Boot into **Download mode**: hold `Volume Down +
+   Home + Power` together, then press `Volume Up` to confirm.
+2. Open Odin as Administrator. Connect the phone via USB. Odin should show an
+   **ID:COM** box turning blue.
+3. Click the slot buttons and select the extracted files:
+   - **AP** → `AP_....tar.md5` (main system image)
+   - **CP** → `CP_....tar.md5` (modem/baseband)
+   - **CSC** → `CSC_....tar.md5` (region/CSC — **not** HOME_CSC if you want
+     to keep userdata; HOME_CSC preserves data, CSC wipes it)
+   - **BOOT** → `BOOT_....tar.md5` (only if your package has a separate BOOT;
+     otherwise skip it)
+4. Make sure **Auto Reboot** and **F. Reset Time** are checked.
+5. Click **Start**. Wait for **PASS** (green) and the phone to reboot.
+6. If the phone bootloops, wipe data/factory reset from TWRP and retry.
+
+Odin flashes multiple partitions at once and wipes userdata unless you use
+HOME_CSC. Back up first.
+
+### heimdall (Linux)
+
+heimdall is the open-source Odin replacement. Flashing with heimdall is done
+one partition at a time:
+
+```bash
+# Put the phone in Download mode (Vol Down + Home + Power, then Vol Up)
+# Connect USB, then:
+heimdall detect
+
+# Flash each partition (examples; adjust filenames to your extracted files)
+heimdall flash --AP AP_I9505XXUHQK1.tar.md5
+heimdall flash --CP CP_I9505XXUHQK1.tar.md5
+heimdall flash --CSC CSC_I9505XEUHQK1.tar.md5
+```
+
+ heimdall partition names vary by Samsung build; run `heimdall print-pit` to
+list the actual partition names on your device. Common Samsung names include
+`AP`, `CP`, `CSC`, `BOOT`, `RECOVERY`. Do not guess partition names — flash
+the wrong file to the wrong partition and you can hard-brick.
+
+After flashing, unplug, hold `Power` to reboot, or use:
+```bash
+heimdall reboot
+```
+
+### After reverting to stock
+
+Boot into Android once to confirm stock works, then:
+
+1. Install TWRP in recovery (Odin/heimdall flash the TWRP recovery image to
+   the RECOVERY partition, or use the TWRP installer).
+2. Boot TWRP, enable adb, back up partitions:
+   ```bash
+   ./tools/backup_partitions.sh   # -> backup/
+   ./tools/pull_boot.sh           # -> backup/boot.img
+   ```
+3. Build the loader and payload:
+   ```bash
+   bash firmware/loader/build.sh
+   python3 tools/mkxnu.py --emmc-root --normal-boot -o out/xnu-jflte.bin
+   python3 tools/mkboot.py backup/boot.img firmware/loader/out/loader.bin out/boot-jflte.img
+   ```
+
+**Destructive warning:** Flashing stock firmware wipes userdata. Flashing our
+`out/boot-jflte.img` to BOOT replaces Android boot entirely. Back up BOOT,
+recovery, EFS, PIT and bootloaders from TWRP first and keep TWRP available as
+the recovery escape hatch. Never flash a partition image from a different
+phone or a different model.
+
 ## 1. Fetch firmware pieces
 
 ```bash
