@@ -44,6 +44,35 @@ Qualcomm APQ8064 Snapdragon 600). This is the last 32-bit iOS generation; iOS
   decompresses the first zlib chunk of the real 13G36 root DMG to an Apple
   partition map; the full ~1.5 GiB fetch/extract has not been run.
 
+## Stock firmware & recovery
+
+The boot chain assumes the phone is on **stock Samsung firmware** with an
+unlocked bootloader. Samsung LK loads our loader from the stock BOOT image, and
+`tools/pull_boot.sh` / `tools/mkboot.py` depend on the stock GPT layout and
+by-name block-device names. If you are on a custom ROM, revert to stock first.
+
+Getting stock firmware (GT-I9505 / jfltexx):
+
+- Download the stock firmware package for your exact model and region from a
+  Samsung firmware mirror (e.g. SamMobile, FirmwareScience, or XDA Developers
+  forums). Verify the model matches your device before flashing.
+- The package is typically a `.zip` or `.tar.md5` containing `AP`, `CP`, `CSC`
+  and sometimes `BOOT` images. Extract it on your host.
+
+Flashing stock firmware:
+
+- **Odin** (Windows): flash the extracted images to the corresponding slots
+  (AP/PDA, CP, CSC, BOOT if present). This wipes userdata.
+- **heimdall** (Linux): alternative open-source Odin replacement for flashing
+  Samsung firmware over USB in download mode.
+- **TWRP**: install TWRP in recovery, then use it to pull/flash individual
+  partitions (`tools/pull_boot.sh`, `dd` from TWRP adb shell).
+
+**Before flashing anything:** back up BOOT, recovery, EFS, PIT and bootloaders
+from TWRP (`tools/backup_partitions.sh`). Flashing is destructive and can
+hard-brick the phone if the wrong image goes to the wrong partition. Keep
+TWRP available as the recovery escape hatch.
+
 ## Repository layout
 
 ```text
