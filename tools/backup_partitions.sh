@@ -37,13 +37,13 @@ fi
 echo "==> adb device state: $(adb get-state)"
 
 # Discover by-name block devices. Some S4 builds use different prefixes.
+# Glob expansion happens on the device via adb shell so the wildcard
+# matches the phone's actual /dev/block/platform/*/by-name/ directory.
 resolve_by_name() {
     local name="$1"
-    # Try expanded glob path; return first block device found.
     local path=""
-    for p in /dev/block/platform/*/by-name/"$name" \
-             /dev/block/platform/*/by-name/"$(echo "$name" | tr '[:lower:]' '[:upper:]')"; do
-        if adb shell "[ -b \"$p\" ]" 2>/dev/null; then
+    for p in $(adb shell "ls -d /dev/block/platform/*/by-name/$name /dev/block/platform/*/by-name/$(echo "$name" | tr '[:lower:]' '[:upper:]') 2>/dev/null" | tr -d '\r'); do
+        if [ -n "$p" ]; then
             path="$p"
             break
         fi
