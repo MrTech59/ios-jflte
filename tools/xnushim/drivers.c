@@ -58,7 +58,10 @@ extern uint32_t jf_var_lba, jf_var_sectors;
 extern uint32_t jf_cache_lba, jf_cache_sectors;
 extern uint32_t jf_sdcc_up;
 void jf_putc(char c);
-void jf_shim_log_flush(void);
+void jf_shim_log_flush(const char *msg, uint32_t tag);
+void jf_shim_log_timer_init(void);
+void jf_shim_log_timer_irq(void);
+void jf_shim_log_irq_entry(void);
 
 static uintptr_t sdcc_va;
 static uint32_t high_cap = 1;
