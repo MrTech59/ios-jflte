@@ -15,6 +15,12 @@
 - Boot path: stock Samsung BOOT (`ANDROID!` header + QCDT/DTB) -> our loader
   (`firmware/loader`) -> GPT `cache` payload (`JFXNULDR`) -> XNU.
 
+**The phone should be on stock Samsung firmware with an unlocked bootloader.**
+The loader is loaded by Samsung LK from the stock BOOT image, and `pull_boot.sh`
+/`mkboot.py` depend on the stock partition layout and by-name paths. Custom
+ROMs, relocked bootloaders, or different regional firmware may have different
+GPT layouts, block-device names, or bootloader behavior that breaks this chain.
+
 ## Prerequisites
 
 - Linux or WSL with: `arm-none-eabi-gcc`/binutils, Python 3, `cryptography`,
