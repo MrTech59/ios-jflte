@@ -255,7 +255,7 @@ def build_shim(text_va, data_va):
     with tempfile.TemporaryDirectory() as d:
         elf = os.path.join(d, "shim.elf")
         drvs = []
-        for src in ("drivers.c", "disp.c", "input.c"):
+        for src in ("drivers.c", "disp.c", "input.c", "mmu.c"):
             obj = os.path.join(d, src[:-2] + ".o")
             subprocess.run(["arm-none-eabi-gcc", *cflags, "-c", "-o", obj,
                             os.path.join(SHIM_DIR, src)], check=True)

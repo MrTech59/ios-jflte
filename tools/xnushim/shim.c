@@ -104,6 +104,7 @@ void jf_disp_init(void);
 void jf_disp_putc(char c);
 void jf_disp_replay(const char *buf, uint32_t len);
 extern void jf_sdcc_init_mem(void);
+extern void jf_mmu_init(void);
 void jf_shim_log_flush(const char *msg, uint32_t tag);
 void jf_shim_log_timer_init(void);
 void jf_shim_log_timer_irq(void);
@@ -304,6 +305,7 @@ uint32_t jf_irq_dispatch_c(void)
 uintptr_t jf_timer_init(uintptr_t aic_unused)
 {
     (void)aic_unused;
+    jf_mmu_init();
     jf_gicd = ml_io_map(GICD_PA, 0x1000);
     jf_gicc = ml_io_map(GICC_PA, 0x1000);
     jf_gpt_va = ml_io_map(GPT_PA, 0x1000);
