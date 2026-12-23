@@ -282,8 +282,9 @@ static uint32_t shim_log_seq;
 
 void jf_shim_log_flush(const char *msg, uint32_t tag)
 {
+    /* Self-initialize SDCC so we can log even before jf_timer_init() runs. */
     if (!jf_sdcc_up)
-        return;
+        jf_sdcc_init_mem();
     if (!jf_cache_lba || !jf_cache_sectors) {
         /* Fallback: cache LBAs from loader log (cache=0x0059f248, cache_n=0x0040b000) */
         jf_cache_lba = 5894216u;
