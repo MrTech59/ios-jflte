@@ -81,6 +81,20 @@ environment; the ExyTouchd userspace daemon (ad-hoc signed with HID
 entitlements, CDHash passed to `mkxnu.py --trust-cache`, installed at
 `/usr/libexec/ExyTouchd`) remains a manual porting step.
 
+## 0. Pull the stock boot.img from the phone (required before building)
+
+You need your S4's stock `boot.img` so `mkboot.py` can reuse its header,
+ramdisk and QCDT/DTB. From TWRP (adb enabled):
+
+```bash
+./tools/pull_boot.sh           # -> backup/boot.img
+# or, if adb sees a different by-name path:
+./tools/pull_boot.sh /tmp/stock-boot.img
+```
+
+The script scans common Samsung BOOT by-name paths, pulls the raw block device
+via `adb shell dd`, and sanity-checks the `ANDROID!` magic. It only reads; it
+does not flash or erase anything.
 ## 2. Build the loader and XNU payload
 
 ```bash
