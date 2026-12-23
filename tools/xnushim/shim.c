@@ -325,9 +325,6 @@ uintptr_t jf_timer_init(uintptr_t aic_unused)
                 jf_var_sectors = 0x3ffff8u;
             jf_cache_lba = pi[3];
             jf_cache_sectors = pi[4];
-
-            /* Persistent log marker: timer_init reached */
-            jf_shim_log_timer_init();
         }
     }
 
@@ -400,6 +397,10 @@ uintptr_t jf_timer_init(uintptr_t aic_unused)
     wr(jf_tmr_va + 0x40, 1);
 
     jf_sdcc_init_mem();
+
+    /* Persistent log marker: timer_init reached (after SDCC is up so we can
+     * write to eMMC). */
+    jf_shim_log_timer_init();
 
     /* Initialize input (PM8921 keys + GSBI3/RMI4 touch) once; polled from the
      * timer tick below. No PMIC LDO writes (unverified). */
