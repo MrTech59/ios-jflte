@@ -84,7 +84,7 @@ static void log_hex(uint32_t v)
 /* Map SDCC1 once, make sure mask/clock/power are usable. */
 void jf_sdcc_init_mem(void)
 {
-    if (sdcc)
+    if (jf_sdcc_up)
         return;
     swr(R_MASK0, 0);
     swr(R_MASK1, 0);
@@ -96,7 +96,8 @@ void jf_sdcc_init_mem(void)
         swr(R_POWER, 3);
     busy(20000);
     jf_sdcc_up = 1;
-    sdcc = (volatile uint32_t *)0x12400000UL;
+    sdcc_va = SDCC1_PA;
+    sdcc = (volatile uint32_t *)SDCC1_PA;
     log_s("JFLTE: SDCC1 mapped ver="); log_hex(srd(R_VERSION));
     log_s(" clk="); log_hex(srd(R_CLK));
     log_s(" pwr="); log_hex(srd(R_POWER)); log_s("\n");
