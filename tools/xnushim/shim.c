@@ -44,6 +44,8 @@
 typedef uintptr_t (*ml_io_map_t)(uintptr_t pa, uint32_t size);
 #define ml_io_map ((ml_io_map_t)0x800c0bf5)   /* Thumb */
 #define cpu_signal_handler ((void (*)(void))0x800bd86d)
+void jf_input_init(void);
+void jf_input_poll(void);
 
 /* GPT0 event block at GPT_PA: match +0x4, count +0x8, enable +0xc, clear +0x10.
  * DGT block: match +0x24, count +0x28, enable +0x2c, clear +0x30, clkctl +0x34.
@@ -284,6 +286,7 @@ uint32_t jf_irq_dispatch_c(void)
         if (cpu)
             *(volatile uint32_t *)(cpu + CPU_DECREMENTER) = 0xffffffffu;
         jf_timer_irqs++;
+        jf_input_poll();                  /* polled input at each timer tick */
         return 1;
     }
     return 0;
@@ -385,6 +388,10 @@ uintptr_t jf_timer_init(uintptr_t aic_unused)
     wr(jf_tmr_va + 0x40, 1);
 
     jf_sdcc_init_mem();
+
+    /* Initialize input (PM8921 keys + GSBI3/RMI4 touch) once; polled from the
+     * timer tick below. No PMIC LDO writes (unverified). */
+    jf_input_init();
 
     uint8_t *cpu = cpu_data_va();
     if (cpu && !*(void **)(cpu + CPU_IRQ_HANDLER))

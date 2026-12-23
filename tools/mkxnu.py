@@ -431,7 +431,8 @@ def build(cmdline, emmc_root=False, normal_boot=False, ramdisk=None, stop=False,
     info = dict(start=start, entry=v2p(entry), tramp=tr_phys, boot_args=ba_phys,
                 dt=dt_phys, dt_size=len(dt), pinfo=pinfo_pa, fb=fb_pa, top=top,
                 shim=text_va, shim_data=data_phys, drv=DRV_AREA[0],
-                log=syms.get("jf_log", 0), pinfo_sym=syms.get("jf_pinfo_pa", 0))
+                log=syms.get("jf_log", 0), pinfo_sym=syms.get("jf_pinfo_pa", 0),
+                mailbox=syms.get("jf_input_mailbox", 0))
     return bytes(img), info
 
 

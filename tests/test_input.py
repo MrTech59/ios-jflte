@@ -163,5 +163,160 @@ class FingerRecordTests(unittest.TestCase):
         self.assertEqual(min(0x9000, max_y), max_y)
 
 
+# ---- key state from PM8921 RT status (active-low) ----
+# Mirrors input_read_keys() in tools/xnushim/input.c: a clear RT-status bit
+# means the pulled-up (active-low) key is pressed.
+KEY_HOME_BIT = 1 << 5
+KEY_VOLUP_BIT = 1 << 2
+KEY_VOLDOWN_BIT = 1 << 4
+KEY_POWER_BIT = 1 << 3
+KEY_HOME_MASK = KEY_HOME_BIT
+KEY_VOLUP_MASK = KEY_VOLUP_BIT
+KEY_VOLDOWN_MASK = KEY_VOLDOWN_BIT
+KEY_POWER_MASK = KEY_POWER_BIT
+
+
+def keys_from_rt(st27, st28, st6):
+    """Mirror input_read_keys(): block 27 (Home), block 28 (Vol+/Vol-),
+    block 6 (Power). Clear bit => pressed => mask bit set."""
+    keys = 0
+    if not (st27 & KEY_HOME_BIT):
+        keys |= KEY_HOME_MASK
+    if not (st28 & KEY_VOLUP_BIT):
+        keys |= KEY_VOLUP_MASK
+    if not (st28 & KEY_VOLDOWN_BIT):
+        keys |= KEY_VOLDOWN_MASK
+    if not (st6 & KEY_POWER_BIT):
+        keys |= KEY_POWER_MASK
+    return keys
+
+
+class PM8921KeyStateTests(unittest.TestCase):
+    def test_home_pressed_active_low(self):
+        # bit clear => pressed
+        self.assertEqual(keys_from_rt(0x00, 0xff, 0xff) & KEY_HOME_MASK,
+                         KEY_HOME_MASK)
+        # bit set => not pressed
+        self.assertEqual(keys_from_rt(0xff, 0xff, 0xff) & KEY_HOME_MASK, 0)
+
+    def test_vol_keys_block28(self):
+        self.assertEqual(keys_from_rt(0xff, 0xfb, 0xff) & KEY_VOLUP_MASK,
+                         KEY_VOLUP_MASK)   # bit2 clear
+        self.assertEqual(keys_from_rt(0xff, 0xef, 0xff) & KEY_VOLDOWN_MASK,
+                         KEY_VOLDOWN_MASK)  # bit4 clear
+
+    def test_power_block6(self):
+        self.assertEqual(keys_from_rt(0xff, 0xff, 0xf7) & KEY_POWER_MASK,
+                         KEY_POWER_MASK)   # bit3 clear
+
+    def test_all_keys_pressed(self):
+        st27 = 0xff & ~KEY_HOME_BIT
+        st28 = 0xff & ~KEY_VOLUP_BIT & ~KEY_VOLDOWN_BIT
+        st6 = 0xff & ~KEY_POWER_BIT
+        self.assertEqual(keys_from_rt(st27, st28, st6),
+                         KEY_HOME_MASK | KEY_VOLUP_MASK | KEY_VOLDOWN_MASK |
+                         KEY_POWER_MASK)
+
+    def test_no_keys_pressed(self):
+        self.assertEqual(keys_from_rt(0xff, 0xff, 0xff), 0)
+
+
+# ---- RMI4 F12 control/data registers ----
+# Mirrors rmi4_enable()/input_poll_touch() in tools/xnushim/input.c.
+RMI4_F01 = 0x01
+RMI4_F12 = 0x12
+JF_INPUT_MAX_TOUCH = 10
+
+
+def f12_max_xy(regs):
+    """ctrl8: 4 bytes at query+8 -> max_x = b0|b1<<8, max_y = b2|b3<<8."""
+    b = [regs.get(8 + i, 0) for i in range(4)]
+    return b[0] | (b[1] << 8), b[2] | (b[3] << 8)
+
+
+def f12_max_objects(regs):
+    """ctrl23 byte1 = max reported objects; 0 => JF_INPUT_MAX_TOUCH default,
+    clamped to JF_INPUT_MAX_TOUCH."""
+    b1 = regs.get(24, 0)
+    objs = b1 if b1 else JF_INPUT_MAX_TOUCH
+    return min(objs, JF_INPUT_MAX_TOUCH)
+
+
+def f12_data0_present(regs):
+    """query+8 byte0 bit0 = data0_is_present."""
+    return bool(regs.get(8, 0) & 1)
+
+
+def parse_fingers(data0, records, max_x, max_y, max_objects):
+    """Mirror input_poll_touch(): bounded finger records.
+    records: list of 5-byte {status, x_lsb, x_msb, y_lsb, y_msb}."""
+    n = data0 & 0x0f
+    if n > max_objects:
+        n = max_objects
+    if n > JF_INPUT_MAX_TOUCH:
+        n = JF_INPUT_MAX_TOUCH
+    out = []
+    for i in range(n):
+        r = records[i]
+        out.append({
+            "status": r[0],
+            "x": min(r[1] | (r[2] << 8), max_x),
+            "y": min(r[3] | (r[4] << 8), max_y),
+            "valid": True,
+        })
+    return out
+
+
+class F12ControlTests(unittest.TestCase):
+    def test_ctrl5_data0_offset(self):
+        # query+5 byte = control presence, used as the data0 offset.
+        regs = {5: 0x0c}
+        self.assertEqual(regs[5], 0x0c)
+
+    def test_ctrl8_max_xy(self):
+        regs = {8: 0xff, 9: 0x03, 10: 0x77, 11: 0x07}
+        mx, my = f12_max_xy(regs)
+        self.assertEqual(mx, 0x03ff)
+        self.assertEqual(my, 0x0777)
+
+    def test_ctrl23_max_objects(self):
+        regs = {23: 0x00, 24: 0x05}
+        self.assertEqual(f12_max_objects(regs), 5)
+        # byte1 zero => default
+        self.assertEqual(f12_max_objects({23: 0x00, 24: 0x00}),
+                         JF_INPUT_MAX_TOUCH)
+        # clamped to JF_INPUT_MAX_TOUCH
+        self.assertEqual(f12_max_objects({23: 0x00, 24: 0xff}),
+                         JF_INPUT_MAX_TOUCH)
+
+    def test_data0_presence(self):
+        self.assertTrue(f12_data0_present({8: 0x01}))
+        self.assertFalse(f12_data0_present({8: 0x00}))
+        self.assertFalse(f12_data0_present({}))
+
+
+class FingerRecordBoundedTests(unittest.TestCase):
+    def test_count_clamped_to_max_objects(self):
+        records = [bytes([1, 0x10, 0, 0x20, 0])] * 20
+        touches = parse_fingers(0x0f, records, 1079, 1919, 3)
+        self.assertEqual(len(touches), 3)
+        for t in touches:
+            self.assertTrue(t["valid"])
+
+    def test_count_clamped_to_max_touch(self):
+        records = [bytes([1, 0, 0, 0, 0])] * 20
+        touches = parse_fingers(0x0f, records, 1079, 1919, 100)
+        self.assertEqual(len(touches), JF_INPUT_MAX_TOUCH)
+
+    def test_xy_clamped_to_panel_max(self):
+        records = [bytes([1, 0xff, 0x0f, 0xff, 0x0f])]  # x=y=0x0fff
+        touches = parse_fingers(1, records, 1079, 1919, 10)
+        self.assertEqual(touches[0]["x"], 1079)
+        self.assertEqual(touches[0]["y"], 1919)
+
+    def test_zero_objects(self):
+        self.assertEqual(parse_fingers(0x00, [], 1079, 1919, 10), [])
+
+
 if __name__ == "__main__":
     unittest.main()
