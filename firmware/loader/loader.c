@@ -103,6 +103,7 @@ struct partinfo {
 	uint32_t cache_lba, cache_sectors;
 	uint32_t system_lba, system_sectors;
 	uint32_t userdata_lba, userdata_sectors;
+	uint32_t log_lba;           /* cache LBA where the log was persisted */
 	uint32_t log_len;
 	char     log[384];
 };
@@ -155,6 +156,9 @@ static void log_kv(const char *k, uint32_t v)
 	log_hex(v);
 	log_ch(' ');
 }
+
+/* Persist log to cache partition; defined later. Returns 0 on success. */
+static int log_flush(void);
 
 static void publish(uint32_t pinfo_pa)
 {
@@ -299,6 +303,74 @@ static int sdcc_read_blocks(uint32_t lba, uint32_t count, void *buf)
 	return rc;
 }
 
+/* ---- SDCC write (persistent log target) ---- */
+
+static int sdcc_write_blocks(uint32_t lba, uint32_t count, const void *buf)
+{
+	uint32_t r[4];
+	uint32_t arg = high_cap ? lba : lba * 512u;
+	uint32_t total_words = count * 128u;
+	const uint32_t *src = buf;
+
+	swr(R_DCTL, 0);
+	swr(R_CLEAR, 0x7ff);
+	swr(R_DTIMER, 0xffffffffu);
+	swr(R_DLEN, count * 512u);
+	swr(R_DCTL, 1u | (512u << 4));	/* write, block size 512 */
+	int rc = sdcc_cmd(25, arg, 1, r);
+	if (rc == 0 && (r[0] & 0xfdffe008u))
+		rc = 6;
+	if (rc == 0) {
+		uint32_t words = 0;
+		uint32_t st = 0;
+		for (unsigned n = 0; n < 2000000u * count; n++) {
+			st = srd(R_STATUS);
+			if (st & (ST_DATACRCFAIL | ST_DATATIMEOUT | ST_TXUNDERRUN | ST_RXOVERRUN)) {
+				rc = (st & ST_DATATIMEOUT) ? 7 : 4;
+				break;
+			}
+			while (words < total_words && !(st & ST_TXFIFOFULL)) {
+				swr(R_FIFO, src[words++]);
+				st = srd(R_STATUS);
+			}
+			if (words == total_words && (st & ST_DATAEND))
+				break;
+			if (n == 2000000u * count - 1u)
+				rc = 5;
+		}
+	}
+	swr(R_DCTL, 0);
+	uint32_t rr[4];
+	int rs = sdcc_cmd(12, 0, 1, rr);
+	if (rc == 0 && rs)
+		rc = rs;
+	swr(R_CLEAR, 0x7ff);
+	return rc;
+}
+
+/* Persist the current log buffer to the cache partition so it survives a
+ * watchdog reboot. Writes to cache_lba + cache_sectors - 1 (the last sector
+ * of cache), i.e. just past where the XNU payload ends. Returns 0 on success. */
+static int log_flush(void)
+{
+	uint32_t lba = info.cache_lba + info.cache_sectors - 1u;
+	if (lba < info.cache_lba)   /* overflow guard */
+		return 1;
+	/* Pad the log struct to a full sector so it can be dd'd directly. */
+	static uint8_t sector_buf2[512] __attribute__((aligned(16)));
+	for (uint32_t i = 0; i < sizeof(sector_buf2); i++)
+		sector_buf2[i] = 0;
+	uint32_t copy_len = sizeof(info);
+	if (copy_len > sizeof(sector_buf2))
+		copy_len = sizeof(sector_buf2);
+	for (uint32_t i = 0; i < copy_len; i++)
+		sector_buf2[i] = ((const uint8_t *)&info)[i];
+	int rc = sdcc_write_blocks(lba, 1, sector_buf2);
+	if (rc == 0)
+		info.log_lba = lba;
+	return rc;
+}
+
 
 /* Configure APQ8064 GCC SDC1 to 400 kHz (MD 0x0001000f / NS 0x00100b5b)
  * for identification, or 48 MHz (MD 0x000100fd / NS 0x00fe0b5b). */
@@ -439,6 +511,7 @@ static void fail(uint32_t stage)
 	info.version = 1;
 	if (pinfo_dst)
 		publish(pinfo_dst);
+	(void)log_flush();
 	phys_wr(RESTART_REASON, 0x77665502u);
 	phys_wr(WDT_BARK, 1);
 	phys_wr(WDT_BITE, 1);
@@ -555,6 +628,7 @@ void loader_main(void)
 	info.version = 1;
 	info.status = 0;
 	publish(pinfo_dst);
+	(void)log_flush();
 
 	/* Make sure the loader's own RAM writes are visible and XNU starts with
 	 * the MMU and caches off. */
