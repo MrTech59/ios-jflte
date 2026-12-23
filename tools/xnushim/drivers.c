@@ -282,8 +282,13 @@ static uint32_t shim_log_seq;
 
 void jf_shim_log_flush(const char *msg, uint32_t tag)
 {
-    if (!jf_sdcc_up || !jf_cache_lba || !jf_cache_sectors)
+    if (!jf_sdcc_up)
         return;
+    if (!jf_cache_lba || !jf_cache_sectors) {
+        /* Fallback: cache LBAs from loader log (cache=0x0059f248, cache_n=0x0040b000) */
+        jf_cache_lba = 5894216u;
+        jf_cache_sectors = 4239360u;
+    }
 
     /* Use second-to-last cache sector; last sector holds loader's JFPI mailbox. */
     uint32_t lba = jf_cache_lba + jf_cache_sectors - 2u;

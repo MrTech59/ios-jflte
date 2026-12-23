@@ -276,6 +276,7 @@ void jf_cpu_signal(void *source, void *target)
 /* Called from jf_irq_entry (ARM) before tail-jumping to XNU. */
 uint32_t jf_irq_dispatch_c(void)
 {
+    jf_shim_log_flush("SHIM irq_entry", 0xFD);
     jf_shim_log_irq_entry();
     uint32_t hppir = rd(jf_gicc + GICC_HPPIR);
     uint32_t id = hppir & 0x3ff;
@@ -384,6 +385,9 @@ uintptr_t jf_timer_init(uintptr_t aic_unused)
     for (uint32_t i = 32; i < 32 * words; i += 4)
         wr(jf_gicd + GICD_TARGET + i, 0x01010101u);
     wr(jf_gicd + GICD_ENABLE_SET, (1u << TIMER_PPI_ID) | 1u); /* timer + SGI0 */
+    /* Log before GIC enable so we know timer_init reached this far even if
+     * IRQs never fire. */
+    jf_shim_log_flush("SHIM pre-GIC", 0xFE);
     wr(jf_gicd + GICD_CTLR, 1);              /* EnableGrp1 (NS view) */
     wr(jf_gicc + GICC_PMR, 0xf0);
     wr(jf_gicc + GICC_CTLR, 1);              /* EnableGrp1 */
@@ -398,8 +402,8 @@ uintptr_t jf_timer_init(uintptr_t aic_unused)
 
     jf_sdcc_init_mem();
 
-    /* Persistent log marker: timer_init reached (after SDCC is up so we can
-     * write to eMMC). */
+    /* Persistent log markers: shim start and timer_init reached. */
+    jf_shim_log_flush("SHIM start", 0xFF);
     jf_shim_log_timer_init();
 
     /* Initialize input (PM8921 keys + GSBI3/RMI4 touch) once; polled from the
