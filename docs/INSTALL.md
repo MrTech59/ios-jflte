@@ -20,11 +20,42 @@
 - Linux or WSL with: `arm-none-eabi-gcc`/binutils, Python 3, `cryptography`,
   `dmg2img` (or `7z`), `hfsprogs` (`mkfs.hfsplus`, `fsck.hfsplus`), optional
   `adb`/TWRP and Odin/heimdall.
-- An unlocked GT-I9505 backup:
-  - stock BOOT image (`boot.img`, e.g. `dd if=/dev/block/mmcblk0p5` from TWRP;
-    check your device's by-name path) — needed for the header and QCDT/DTB.
-  - TWRP installed in RECOVERY (or a way to flash BOOT/CACHE from download mode).
-  - A copy of the iPhone4S iOS 9.3.5 (13G36) IPSW from Apple.
+
+## 0. Back up the phone before flashing (required)
+
+Flashing BOOT/CACHE/SYSTEM/USERDATA is destructive and can hard-brick the phone
+if something goes wrong. Back up everything from TWRP **before** you flash
+`out/boot-jflte.img` or `out/xnu-jflte.bin`:
+
+```bash
+./tools/backup_partitions.sh   # -> backup/boot.img backup/system.img ... backup/backup-manifest.txt
+```
+
+This reads BOOT, RECOVERY, SYSTEM, CACHE, USERDATA, EFS, PIT and the eMMC
+bootloaders (`mmcblk0boot0/1`) from the phone via `adb shell dd` and writes
+them to `backup/` on your host. It only reads; it does not flash or erase.
+
+If you ever need to go back:
+
+```bash
+./tools/restore_partitions.sh  # restores from backup/ (DESTRUCTIVE — confirm first)
+```
+
+Restore is interactive (type `RESTORE` to confirm) and skips EFS/PIT/bootloaders
+by default because restoring those from the wrong device can hard-brick.
+
+You also need your S4's stock `boot.img` so `mkboot.py` can reuse its header,
+ramdisk and QCDT/DTB. From TWRP (adb enabled):
+
+```bash
+./tools/pull_boot.sh           # -> backup/boot.img
+# or, if adb sees a different by-name path:
+./tools/pull_boot.sh /tmp/stock-boot.img
+```
+
+The script scans common Samsung BOOT by-name paths, pulls the raw block device
+via `adb shell dd`, and sanity-checks the `ANDROID!` magic. It only reads; it
+does not flash or erase anything.
 
 ## 1. Fetch firmware pieces
 
@@ -32,10 +63,6 @@
 python3 tools/fw.py fw
 # -> fw/kernelcache.n94.macho, fw/DeviceTree.n94ap.bin, fw/restore_ramdisk.dmg
 ```
-
-Prerequisites (install in your Linux/WSL environment): `dmg2img` (or `7z`),
-`hfsprogs` (`mkfs.hfsplus`, `fsck.hfsplus`), `arm-none-eabi-gcc`/binutils,
-Python 3 + `cryptography`.
 
 Root filesystem DMG (large download; optional for kernel-only bring-up):
 
@@ -81,20 +108,6 @@ environment; the ExyTouchd userspace daemon (ad-hoc signed with HID
 entitlements, CDHash passed to `mkxnu.py --trust-cache`, installed at
 `/usr/libexec/ExyTouchd`) remains a manual porting step.
 
-## 0. Pull the stock boot.img from the phone (required before building)
-
-You need your S4's stock `boot.img` so `mkboot.py` can reuse its header,
-ramdisk and QCDT/DTB. From TWRP (adb enabled):
-
-```bash
-./tools/pull_boot.sh           # -> backup/boot.img
-# or, if adb sees a different by-name path:
-./tools/pull_boot.sh /tmp/stock-boot.img
-```
-
-The script scans common Samsung BOOT by-name paths, pulls the raw block device
-via `adb shell dd`, and sanity-checks the `ANDROID!` magic. It only reads; it
-does not flash or erase anything.
 ## 2. Build the loader and XNU payload
 
 ```bash
