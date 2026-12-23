@@ -57,6 +57,7 @@ uint32_t jf_phys_base, jf_mem_size;
 uint32_t jf_system_lba, jf_system_sectors;
 uint32_t jf_userdata_lba, jf_userdata_sectors;
 uint32_t jf_var_lba, jf_var_sectors;  /* md1 window on USERDATA (<= 0x7ffff000 bytes) */
+uint32_t jf_cache_lba, jf_cache_sectors;  /* cache partition from loader mailbox */
 uint32_t jf_sdcc_up;          /* 1 when SDCC1 is usable (set by drivers.c) */
 
 struct {
@@ -103,6 +104,10 @@ void jf_disp_init(void);
 void jf_disp_putc(char c);
 void jf_disp_replay(const char *buf, uint32_t len);
 extern void jf_sdcc_init_mem(void);
+void jf_shim_log_flush(const char *msg, uint32_t tag);
+void jf_shim_log_timer_init(void);
+void jf_shim_log_timer_irq(void);
+void jf_shim_log_irq_entry(void);
 
 void jf_putc(char c)
 {
@@ -271,6 +276,7 @@ void jf_cpu_signal(void *source, void *target)
 /* Called from jf_irq_entry (ARM) before tail-jumping to XNU. */
 uint32_t jf_irq_dispatch_c(void)
 {
+    jf_shim_log_irq_entry();
     uint32_t hppir = rd(jf_gicc + GICC_HPPIR);
     uint32_t id = hppir & 0x3ff;
     if (id == 1023) {
@@ -287,6 +293,7 @@ uint32_t jf_irq_dispatch_c(void)
             *(volatile uint32_t *)(cpu + CPU_DECREMENTER) = 0xffffffffu;
         jf_timer_irqs++;
         jf_input_poll();                  /* polled input at each timer tick */
+        jf_shim_log_timer_irq();
         return 1;
     }
     return 0;
@@ -316,6 +323,11 @@ uintptr_t jf_timer_init(uintptr_t aic_unused)
             jf_var_sectors = jf_userdata_sectors;
             if (jf_var_sectors > 0x3ffff8u)   /* 0x7ffff000 bytes / 512 */
                 jf_var_sectors = 0x3ffff8u;
+            jf_cache_lba = pi[3];
+            jf_cache_sectors = pi[4];
+
+            /* Persistent log marker: timer_init reached */
+            jf_shim_log_timer_init();
         }
     }
 

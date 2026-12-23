@@ -513,8 +513,8 @@ static void fail(uint32_t stage)
 		publish(pinfo_dst);
 	(void)log_flush();
 	phys_wr(RESTART_REASON, 0x77665502u);
-	phys_wr(WDT_BARK, 1);
-	phys_wr(WDT_BITE, 1);
+	phys_wr(WDT_BARK, 60u * WDT_HZ);   /* 60 s bark */
+	phys_wr(WDT_BITE, 65u * WDT_HZ);   /* 65 s bite */
 	phys_wr(WDT_EN, 1);
 	phys_wr(WDT_RST, 1);
 	for (;;)

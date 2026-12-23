@@ -55,8 +55,10 @@ extern uintptr_t jf_tmr_va;
 extern uint32_t jf_system_lba, jf_system_sectors;
 extern uint32_t jf_userdata_lba, jf_userdata_sectors;
 extern uint32_t jf_var_lba, jf_var_sectors;
+extern uint32_t jf_cache_lba, jf_cache_sectors;
 extern uint32_t jf_sdcc_up;
 void jf_putc(char c);
+void jf_shim_log_flush(void);
 
 static uintptr_t sdcc_va;
 static uint32_t high_cap = 1;
@@ -258,6 +260,65 @@ static int sdcc_rw(uint32_t lba, uint32_t sectors, void *buf, int write)
         done += chunk;
     }
     return 0;
+}
+
+/* ---- shim-level persistent log to cache partition ---- */
+
+/* Minimal log entry: magic "SHIM", seq, ticks, and a tag string. */
+#define SHIM_LOG_MAGIC 0x5348494du   /* "SHIM" */
+
+static struct {
+    uint32_t magic;
+    uint32_t seq;
+    uint32_t ticks;
+    uint32_t tag;
+    char     msg[64];
+} shim_log_entry __attribute__((aligned(16)));
+
+static uint32_t shim_log_seq;
+
+void jf_shim_log_flush(const char *msg, uint32_t tag)
+{
+    if (!jf_sdcc_up || !jf_cache_lba || !jf_cache_sectors)
+        return;
+
+    /* Use second-to-last cache sector; last sector holds loader's JFPI mailbox. */
+    uint32_t lba = jf_cache_lba + jf_cache_sectors - 2u;
+    if (lba < jf_cache_lba || jf_cache_sectors < 2)
+        return;
+
+    shim_log_entry.magic = SHIM_LOG_MAGIC;
+    shim_log_entry.seq = shim_log_seq++;
+    shim_log_entry.ticks = 0;   /* no DGT reader available here without jf_tmr_va check */
+    shim_log_entry.tag = tag;
+    for (uint32_t i = 0; i < sizeof(shim_log_entry.msg) - 1 && msg[i]; i++)
+        shim_log_entry.msg[i] = msg[i];
+    shim_log_entry.msg[sizeof(shim_log_entry.msg) - 1] = 0;
+
+    /* Zero-pad to a full sector */
+    static uint8_t sector[512] __attribute__((aligned(16)));
+    for (uint32_t i = 0; i < sizeof(sector); i++)
+        sector[i] = 0;
+    for (uint32_t i = 0; i < sizeof(shim_log_entry); i++)
+        sector[i] = ((const uint8_t *)&shim_log_entry)[i];
+
+    sdcc_write_chunk(lba, 1, sector);
+}
+
+/* Convenience callers with fixed tags. */
+void jf_shim_log_timer_init(void)
+{
+    jf_shim_log_flush("timer_init", 0x54494d49); /* "TIMI" */
+}
+
+void jf_shim_log_timer_irq(void)
+{
+    jf_shim_log_flush("timer_irq", 0x54495251); /* "TIRQ" */
+}
+
+void jf_shim_log_irq_entry(void)
+{
+    jf_shim_log_flush("irq_entry", 0x49525145); /* "IRQE" */
 }
 
 /* ---- XNU buf KPI (same A5 kernelcache addresses as m0xnu) ---- */
